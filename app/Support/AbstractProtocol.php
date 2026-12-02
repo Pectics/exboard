@@ -63,7 +63,11 @@ abstract class AbstractProtocol
         $this->clientVersion = $clientVersion;
         $this->userAgent = $userAgent;
         $this->protocolRequirements = $this->normalizeProtocolRequirements($this->protocolRequirements);
-        $this->servers = HookManager::filter('protocol.servers.filtered', $this->filterServersByVersion());
+        $servers = HookManager::filter('protocol.servers.filtered', $this->filterServersByVersion());
+        $this->servers = collect($servers)
+            ->filter(fn ($server) => !CertificatePin::has($server) || $this->supportsCertificatePin($server))
+            ->values()
+            ->all();
     }
 
     /**
@@ -82,6 +86,11 @@ abstract class AbstractProtocol
      * @return mixed
      */
     abstract public function handle();
+
+    protected function supportsCertificatePin(array $server): bool
+    {
+        return false;
+    }
 
     /**
      * 在序列化或返回前过滤已生成的订阅配置
