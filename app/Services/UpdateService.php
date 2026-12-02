@@ -76,7 +76,7 @@ class UpdateService
             $response = Http::withHeaders([
                 'Accept' => 'application/vnd.github.v3+json',
                 'User-Agent' => 'XBoard-Update-Checker'
-            ])->get(self::GITHUB_API_URL . '?per_page=50');
+            ])->get($this->getUpdateApiUrl() . '?per_page=50');
 
             if ($response->successful()) {
                 $commits = $response->json();
@@ -287,6 +287,16 @@ class UpdateService
         return substr($hash, 0, 7);
     }
 
+    protected function getUpdateApiUrl(): string
+    {
+        $origin = trim(Process::run('git remote get-url origin')->output());
+        if (preg_match('~^(?:https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([a-z0-9_.-]+/[a-z0-9_.-]+?)(?:\.git)?/?$~iD', $origin, $matches)) {
+            return 'https://api.github.com/repos/' . $matches[1] . '/commits';
+        }
+
+        return self::GITHUB_API_URL;
+    }
+
     protected function backupDatabase(): void
     {
         try {
@@ -312,8 +322,8 @@ class UpdateService
             Process::run(sprintf('git config --global --add safe.directory %s', $basePath));
             
             // Pull latest code
-            Process::run('git fetch origin master');
-            Process::run('git reset --hard origin/master');
+            Process::run('git fetch origin HEAD')->throw();
+            Process::run('git reset --hard FETCH_HEAD')->throw();
 
             // Update dependencies
             Process::run('composer install --no-dev --optimize-autoloader');
@@ -455,4 +465,4 @@ class UpdateService
             return [];
         }
     }
-} 
+}

@@ -156,8 +156,7 @@ location ~ .* {
 cd /www/wwwroot/your-domain
 
 # Execute update script
-git fetch --all && git reset --hard origin/master && git pull origin master
-sh update.sh
+git fetch origin HEAD && git reset --hard FETCH_HEAD && sh update.sh
 
 # If Octane is enabled, restart the daemon process
 # aaPanel > App Store > Tools > Supervisor > Restart Octane

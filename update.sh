@@ -5,7 +5,7 @@ if [ ! -d ".git" ]; then
   exit 1
 fi
 
-if ! command -v git &> /dev/null; then
+if ! command -v git > /dev/null 2>&1; then
     echo "Git is not installed! Please install git and try again."
     exit 1
 fi
@@ -21,7 +21,7 @@ add_safe_directory() {
 add_safe_directory "$repo_root"
 add_safe_directory "$repo_root/public/assets/admin"
 
-git fetch --all && git reset --hard origin/master && git pull origin master
+git fetch origin HEAD && git reset --hard FETCH_HEAD || exit 1
 rm -rf composer.lock composer.phar
 wget https://github.com/composer/composer/releases/latest/download/composer.phar -O composer.phar
 php composer.phar update -vvv
