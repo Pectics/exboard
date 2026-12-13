@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AdminFrontendAssetController;
+use App\Http\Controllers\UserFrontendAssetController;
 use App\Services\ThemeService;
 use App\Services\UpdateService;
 use Illuminate\Http\Request;
@@ -75,6 +76,7 @@ Route::get('/', function (Request $request) {
 });
 
 Route::get(AdminFrontendAssetController::ENTRY_URL, AdminFrontendAssetController::class);
+Route::get(UserFrontendAssetController::ENTRY_URL, UserFrontendAssetController::class);
 
 //TODO:: 兼容
 Route::get('/' . admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))), function () {

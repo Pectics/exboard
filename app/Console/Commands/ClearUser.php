@@ -40,6 +40,8 @@ class ClearUser extends Command
     public function handle()
     {
         $builder = User::where('plan_id', NULL)
+            ->whereNull('access_group_id')
+            ->doesntHave('trafficPacks')
             ->where('transfer_enable', 0)
             ->where('expired_at', 0)
             ->where('last_login_at', NULL);

@@ -2,7 +2,7 @@
 
 namespace App\Jobs;
 
-use App\Models\User;
+use App\Services\TrafficPoolService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -33,15 +33,13 @@ class TrafficFetchJob implements ShouldQueue
     {
         $userIds = array_keys($this->data);
 
+        $pool = app(TrafficPoolService::class);
         foreach ($this->data as $uid => $v) {
-            User::where('id', $uid)
-                ->incrementEach(
-                    [
-                        'u' => $v[0] * $this->server['rate'],
-                        'd' => $v[1] * $this->server['rate'],
-                    ],
-                    ['t' => time()]
-                );
+            $pool->charge(
+                (int) $uid,
+                (int) round($v[0] * $this->server['rate']),
+                (int) round($v[1] * $this->server['rate'])
+            );
         }
 
         if (!empty($userIds)) {

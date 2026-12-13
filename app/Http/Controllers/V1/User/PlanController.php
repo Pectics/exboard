@@ -32,7 +32,8 @@ class PlanController extends Controller
             return $this->success(PlanResource::make($plan));
         }
 
-        $plans = $this->planService->getAvailablePlans();
+        $request->validate(['product_type' => 'sometimes|in:subscription,traffic,group,addons']);
+        $plans = $this->planService->getAvailablePlans($request->input('product_type', Plan::TYPE_SUBSCRIPTION));
         return $this->success(PlanResource::collection($plans));
     }
 }

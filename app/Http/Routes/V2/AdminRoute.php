@@ -2,6 +2,7 @@
 namespace App\Http\Routes\V2;
 
 use App\Http\Controllers\V2\Admin\ConfigController;
+use App\Http\Controllers\V2\Admin\BillingController;
 use App\Http\Controllers\V2\Admin\MailTemplateController;
 use App\Http\Controllers\V2\Admin\PlanController;
 use App\Http\Controllers\V2\Admin\Server\GroupController;
@@ -127,6 +128,8 @@ class AdminRoute
                 'prefix' => 'user'
             ], function ($router) {
                 $router->any('/fetch', [UserController::class, 'fetch']);
+                $router->get('/billing', [BillingController::class, 'show']);
+                $router->post('/setAccess', [BillingController::class, 'setAccess']);
                 $router->post('/update', [UserController::class, 'update']);
                 $router->get('/getUserInfoById', [UserController::class, 'getUserInfoById']);
                 $router->post('/generate', [UserController::class, 'generate']);

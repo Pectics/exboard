@@ -68,7 +68,8 @@ class MailService
             'skipped' => 0,
         ];
 
-        User::select('id', 'email', 'expired_at', 'transfer_enable', 'u', 'd', 'remind_expire', 'remind_traffic')
+        User::withBilling()
+            ->select('id', 'email', 'expired_at', 'transfer_enable', 'u', 'd', 'remind_expire', 'remind_traffic')
             ->where(function ($query) {
                 $query->where('remind_expire', true)
                     ->orWhere('remind_traffic', true);
@@ -109,6 +110,9 @@ class MailService
                 }
 
                 // 检查并发送流量提醒
+                if ($user->trafficPacks->isNotEmpty()) {
+                    $user = app(BillingSummary::class)->forDisplay($user);
+                }
                 if ($user->remind_traffic && $this->shouldSendTrafficRemind($user)) {
                     $this->remindTraffic($user);
                     $statistics['traffic_emails']++;

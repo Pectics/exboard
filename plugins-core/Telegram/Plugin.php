@@ -76,6 +76,7 @@ class Plugin extends AbstractPlugin
     if (!$user)
       return;
     $user->load('plan');
+    $user = app(\App\Services\BillingSummary::class)->forDisplay($user);
     $transfer_enable = $this->transferToGBString($user->transfer_enable);
     $remaining_traffic = $this->transferToGBString($user->transfer_enable - $user->u - $user->d);
     $u = $this->transferToGBString($user->u);
@@ -91,8 +92,8 @@ class Plugin extends AbstractPlugin
     $TGmessage .= "📧 邮箱: `{$user->email}`\n";
     $TGmessage .= "📍 位置: `{$region}`\n";
 
-    if ($plan) {
-      $TGmessage .= "📦 套餐: `" . Helper::escapeMarkdown($plan->name) . "`\n";
+    if ($plan || $user->billing['traffic_packs']) {
+      $TGmessage .= "📦 套餐: `" . Helper::escapeMarkdown($plan?->name ?? '独立流量池') . "`\n";
       $TGmessage .= "📊 流量: `{$remaining_traffic}G / {$transfer_enable}G` (剩余/总计)\n";
       $TGmessage .= "⬆️⬇️ 已用: `{$u}G / {$d}G`\n";
       $TGmessage .= "⏰ 到期: `{$expired_at}`\n";
@@ -331,6 +332,7 @@ class Plugin extends AbstractPlugin
       return;
     }
 
+    $user = app(\App\Services\BillingSummary::class)->forDisplay($user);
     $transferUsed = $user->u + $user->d;
     $transferTotal = $user->transfer_enable;
     $transferRemaining = $transferTotal - $transferUsed;

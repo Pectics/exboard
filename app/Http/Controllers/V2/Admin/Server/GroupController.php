@@ -4,6 +4,7 @@ namespace App\Http\Controllers\V2\Admin\Server;
 
 use App\Http\Controllers\Controller;
 use App\Models\Plan;
+use App\Models\Order;
 use App\Models\Server;
 use App\Models\ServerGroup;
 use App\Models\User;
@@ -45,20 +46,27 @@ class GroupController extends Controller
 
     public function drop(Request $request)
     {
-        $groupId = $request->input('id');
+        $groupId = (int) $request->validate(['id' => 'required|integer'])['id'];
 
         $serverGroup = ServerGroup::find($groupId);
         if (!$serverGroup) {
             return $this->fail([400202, '组不存在']);
         }
-        if (Server::whereJsonContains('group_ids', $groupId)->exists()) {
+        if (Server::forAccessGroup($groupId)->exists()) {
             return $this->fail([400, '该组已被节点所使用，无法删除']);
         }
 
         if (Plan::where('group_id', $groupId)->exists()) {
             return $this->fail([400, '该组已被订阅所使用，无法删除']);
         }
-        if (User::where('group_id', $groupId)->exists()) {
+        if ((int) admin_setting('default_group_id', 0) === (int) $groupId) {
+            return $this->fail([400, '该组是流量池基础组，无法删除']);
+        }
+        if (Order::whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING])
+            ->where('addon->group_id', (int) $groupId)->exists()) {
+            return $this->fail([400, '该组还有待开通的订单，无法删除']);
+        }
+        if (User::where('group_id', $groupId)->orWhere('access_group_id', $groupId)->exists()) {
             return $this->fail([400, '该组已被用户所使用，无法删除']);
         }
         return $this->success($serverGroup->delete());

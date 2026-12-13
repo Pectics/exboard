@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\CertificatePin;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -114,6 +115,16 @@ class Server extends Model
     protected $table = 'v2_server';
 
     protected $guarded = ['id'];
+
+    /** Imports and different admin versions store group IDs as JSON numbers or strings. */
+    public function scopeForAccessGroup(Builder $query, ?int $groupId): Builder
+    {
+        if (!$groupId) {
+            return $query->whereRaw('1 = 0');
+        }
+        return $query->where(fn (Builder $q) => $q->whereJsonContains('group_ids', (string) $groupId)
+            ->orWhereJsonContains('group_ids', $groupId));
+    }
     protected $casts = [
         'group_ids' => 'array',
         'route_ids' => 'array',

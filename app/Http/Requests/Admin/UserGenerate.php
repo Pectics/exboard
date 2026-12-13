@@ -18,7 +18,7 @@ class UserGenerate extends FormRequest
         return [
             'generate_count' => 'nullable|integer|max:500',
             'expired_at' => 'nullable|integer',
-            'plan_id' => 'nullable|integer',
+            'plan_id' => 'nullable|integer|exists:v2_plan,id,product_type,subscription',
             'email_prefix' => 'nullable|string',
             'email_suffix' => 'required|string',
             'password' => 'nullable'

@@ -37,6 +37,7 @@ class ConfigSave extends FormRequest
         'currency_symbol' => '',
         'ticket_must_wait_reply' => '',
         // subscribe
+        'default_group_id' => 'nullable|integer|exists:v2_server_group,id',
         'plan_change_enable' => '',
         'reset_traffic_method' => 'in:0,1,2,3,4',
         'surplus_enable' => '',
@@ -120,7 +121,11 @@ class ConfigSave extends FormRequest
      */
     public function rules()
     {
-        return self::RULES;
+        $rules = self::RULES;
+        if ($this->filled('try_out_plan_id') && $this->input('try_out_plan_id') != 0) {
+            $rules['try_out_plan_id'] .= '|exists:v2_plan,id,product_type,subscription';
+        }
+        return $rules;
     }
 
     public function messages()

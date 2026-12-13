@@ -15,26 +15,27 @@ class CheckTrafficExceeded extends Command
 
     public function handle()
     {
-        $count = Redis::scard('traffic:pending_check');
+        $count = (int) Redis::scard('traffic:pending_check');
         if ($count <= 0) {
             return;
         }
 
         $pendingUserIds = array_map('intval', Redis::spop('traffic:pending_check', $count));
 
-        $exceededUsers = User::toBase()
+        $at = now()->timestamp;
+        $exceededUsers = User::query()
             ->whereIn('id', $pendingUserIds)
-            ->whereRaw('u + d >= transfer_enable')
-            ->where('transfer_enable', '>', 0)
+            ->where(fn ($q) => $q->whereRaw('u + d >= transfer_enable')->orWhere('expired_at', '<=', $at))
+            ->doesntHave('usableTrafficPacks')
             ->where('banned', 0)
-            ->select(['id', 'group_id'])
+            ->select(['id', 'group_id', 'expired_at', 'access_group_id', 'access_expires_at'])
             ->get();
 
         if ($exceededUsers->isEmpty()) {
             return;
         }
 
-        $groupedUsers = $exceededUsers->groupBy('group_id');
+        $groupedUsers = $exceededUsers->groupBy(fn (User $user) => $user->effectiveGroupId($at));
         $notifiedCount = 0;
 
         foreach ($groupedUsers as $groupId => $users) {
@@ -43,7 +44,7 @@ class CheckTrafficExceeded extends Command
             }
 
             $userIdsInGroup = $users->pluck('id')->toArray();
-            $servers = Server::whereJsonContains('group_ids', (string) $groupId)->get();
+            $servers = Server::forAccessGroup($groupId)->get();
 
             foreach ($servers as $server) {
                 if (!NodeSyncService::isNodeOnline($server->id)) {

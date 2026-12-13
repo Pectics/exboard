@@ -36,7 +36,7 @@ class OrderController extends Controller
     {
         $current = $request->input('current', 1);
         $pageSize = $request->input('pageSize', 10);
-        $orderModel = Order::with('plan:id,name');
+        $orderModel = Order::with('plan:id,name,product_type');
 
         if ($request->boolean('is_commission')) {
             $orderModel->whereNotNull('invite_user_id')
@@ -209,13 +209,12 @@ class OrderController extends Controller
             return $this->fail([400202, '该订阅不存在']);
         }
 
-        $userService = new UserService();
-        if ($userService->isNotCompleteOrderByUserId($user->id)) {
-            return $this->fail([400, '该用户还有待支付的订单，无法分配']);
-        }
-
-        try {
-            DB::beginTransaction();
+        return DB::transaction(function () use ($user, $plan, $request) {
+            $user = User::lockForUpdate()->findOrFail($user->id);
+            $plan = Plan::lockForUpdate()->findOrFail($plan->id);
+            if (app(UserService::class)->isNotCompleteOrderByUserId($user->id)) {
+                return $this->fail([400, '该用户还有待支付的订单，无法分配']);
+            }
             $order = new Order();
             $orderService = new OrderService($order);
             $order->user_id = $user->id;
@@ -225,7 +224,9 @@ class OrderController extends Controller
             $order->trade_no = Helper::guid();
             $order->total_amount = $request->input('total_amount');
 
-            if (PlanService::getPeriodKey((string) $order->period) === Plan::PERIOD_RESET_TRAFFIC) {
+            if ($plan->isAddon()) {
+                $orderService->prepareAddon($plan, $user, $request->boolean('replace_access'));
+            } else if (PlanService::getPeriodKey((string) $order->period) === Plan::PERIOD_RESET_TRAFFIC) {
                 $order->type = Order::TYPE_RESET_TRAFFIC;
             } else if ($user->plan_id !== NULL && $order->plan_id !== $user->plan_id) {
                 $order->type = Order::TYPE_UPGRADE;
@@ -237,16 +238,8 @@ class OrderController extends Controller
 
             $orderService->setInvite($user);
 
-            if (!$order->save()) {
-                DB::rollBack();
-                return $this->fail([500, '订单创建失败']);
-            }
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
-            throw $e;
-        }
-
-        return $this->success($order->trade_no);
+            $order->saveOrFail();
+            return $this->success($order->trade_no);
+        });
     }
 }

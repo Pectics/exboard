@@ -28,6 +28,28 @@ final class AdminFrontendAssetController extends Controller
 
         // The checksum above fixes the version of the compiled admin bundle and its component aliases.
         $script = strtr($script, [
+            'Q.jsx(u8e,{placeholder:r("plan.search")'
+                => 'Q.jsx(Lf,{variant:"outline",size:"sm",onClick:()=>exboardManage(),children:exboardLabel("流量包与权限","Data & access")}),Q.jsx(u8e,{placeholder:r("plan.search")',
+            'Q.jsxs($st,{className:"",onSelect:()=>{lT(t.original.id)'
+                => 'Q.jsx($st,{onSelect:()=>exboardManage(t.original.email),children:exboardLabel("流量池与权限","Data & access")}),Q.jsxs($st,{className:"",onSelect:()=>{lT(t.original.id)',
+            'e[e.RESET_FLOW=4]="RESET_FLOW",e))(Q$t'
+                => 'e[e.RESET_FLOW=4]="RESET_FLOW",e[e.TRAFFIC_PACK=5]="TRAFFIC_PACK",e[e.GROUP_ACCESS=6]="GROUP_ACCESS",e))(Q$t',
+            'children:e.original?.group?.name||"-"'
+                => 'children:e.original.billing?(e.original.billing.group_name||"-"):e.original?.group?.name||"-"',
+            'const t=RS(e.original?.total_used),n=RS(e.original?.transfer_enable),i=e.original?.total_used/e.original?.transfer_enable*100||0'
+                => 'const pool=e.original.billing??e.original,t=RS(pool.total_used),n=RS(pool.transfer_enable),i=pool.total_used/pool.transfer_enable*100||0',
+            'children:RS(e.original?.transfer_enable)'
+                => 'children:RS(e.original.billing?.transfer_enable??e.original.transfer_enable)',
+            'r&&RD().then(({data:e})=>{l(e)})'
+                => 'r&&exboardProducts().then(({data:e})=>{l(e)})',
+            'RD().then(({data:e})=>h(e))'
+                => 'exboardProducts().then(({data:e})=>h(e))',
+            'Object.values(nqt).map(e=>Q.jsx(Lzt,{value:e,children:i('
+                => 'exboardPeriods(a,o.watch("plan_id")).map(e=>Q.jsx(Lzt,{value:e,children:i(',
+            'onSubmit:o.handleSubmit(t=>{zD(t).then('
+                => 'onSubmit:o.handleSubmit(t=>{if(!exboardConfirmAssignment(a,t))return;zD(t).then(',
+            'e.onChange(100*parseFloat(t.currentTarget.value)),className:"pr-10"'
+                => 'e.onChange(Math.round(100*parseFloat(t.currentTarget.value))),className:"pr-10"',
             'K4t=(e,t)=>py({padding_scheme:' => 'K4t=(e,t)=>py({utls:_4t,padding_scheme:',
             'Q.jsx(x4t,{form:e,t:t,prefix:"tls.ech"}),Q.jsx($y,{control:e.control,name:"padding_scheme"'
                 => 'Q.jsx(x4t,{form:e,t:t,prefix:"tls.ech"}),Q.jsx(y4t,{form:e,t:t}),Q.jsx($y,{control:e.control,name:"padding_scheme"',
@@ -51,6 +73,49 @@ final class AdminFrontendAssetController extends Controller
     }
 
     private const FORM_SCRIPT = <<<'JS'
+        import { openBilling } from "/assets/billing/admin.js";
+        import { periods as exboardPeriodList } from "/assets/billing/common.js";
+
+        function exboardLabel(zh, en) {
+            return (lL.language || "zh").startsWith("zh") ? zh : en;
+        }
+
+        function exboardManage(email) {
+            return openBilling({
+                email,
+                label: exboardLabel,
+                get: (path, params) => IL(OL() + path, {params}).then(result => result.data),
+                post: (path, data) => RL(OL() + path, data).then(result => result.data),
+            });
+        }
+
+        function exboardProducts() {
+            return IL(OL() + "/plan/fetch", {params: {product_type: "all"}});
+        }
+
+        function exboardPeriods(products, id) {
+            const plan = products.find(product => product.id === id);
+            if (!plan || plan.product_type === "subscription") return Object.values(nqt);
+            return exboardPeriodList.filter(([key]) => plan.prices?.[key] > 0).map(([, legacy]) => legacy);
+        }
+
+        function exboardConfirmAssignment(products, order) {
+            if (products.find(product => product.id === order.plan_id)?.product_type !== "group") return true;
+            order.replace_access = window.confirm(exboardLabel(
+                "此订单付款后，同一权限计划将顺延，其他独立权限将被替换且不折抵。确认创建？",
+                "Payment extends the same access plan or replaces different access without credit. Create this order?"
+            ));
+            return order.replace_access;
+        }
+
+        for (const [language, dictionary] of Object.entries(window.XBOARD_TRANSLATIONS || {})) {
+            const types = dictionary.order?.type;
+            if (types) {
+                types.TRAFFIC_PACK = language.startsWith("zh") ? "流量包" : "Data pack";
+                types.GROUP_ACCESS = language.startsWith("zh") ? "权限计划" : "Access plan";
+            }
+        }
+
         function withCertificatePinSchemas(protocols) {
             for (const type of Object.keys(certificatePinRequirements)) {
                 protocols[type].schema = protocols[type].schema.extend({

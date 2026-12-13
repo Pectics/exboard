@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\User;
 
+use App\Models\Plan;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class OrderSave extends FormRequest
 {
@@ -14,8 +16,10 @@ class OrderSave extends FormRequest
     public function rules()
     {
         return [
-            'plan_id' => 'required',
-            'period' => 'required|in:month_price,quarter_price,half_year_price,year_price,two_year_price,three_year_price,onetime_price,reset_price'
+            'plan_id' => 'required|integer',
+            'coupon_code' => 'nullable|string|max:255',
+            'replace_access' => 'sometimes|boolean',
+            'period' => ['required', 'string', Rule::in([...array_keys(Plan::LEGACY_PERIOD_MAPPING), ...Plan::LEGACY_PERIOD_MAPPING])],
         ];
     }
 

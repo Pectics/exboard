@@ -14,6 +14,7 @@ use App\Services\Auth\LoginService;
 use App\Services\AuthService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
+use App\Services\BillingSummary;
 use App\Utils\CacheKey;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
@@ -89,6 +90,8 @@ class UserController extends Controller
     {
         $user = User::where('id', $request->user()->id)
             ->select([
+                'id', 'group_id', 'access_plan_id', 'access_group_id', 'access_expires_at',
+                'u', 'd', 'next_reset_at',
                 'email',
                 'transfer_enable',
                 'last_login_at',
@@ -109,6 +112,8 @@ class UserController extends Controller
         if (!$user) {
             return $this->fail([400, __('The user does not exist')]);
         }
+        $user = app(BillingSummary::class)->forDisplay($user);
+        $user->makeHidden(['id', 'access_plan_id', 'access_group_id', 'access_expires_at']);
         $user['avatar_url'] = 'https://cdn.v2ex.com/gravatar/' . md5($user->email) . '?s=64&d=identicon';
         return $this->success($user);
     }
@@ -132,6 +137,7 @@ class UserController extends Controller
     {
         $user = User::where('id', $request->user()->id)
             ->select([
+                'id', 'group_id', 'banned', 'access_plan_id', 'access_group_id', 'access_expires_at',
                 'plan_id',
                 'token',
                 'expired_at',
@@ -157,6 +163,8 @@ class UserController extends Controller
         $user['subscribe_url'] = Helper::getSubscribeUrl($user['token']);
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
+        $user = app(BillingSummary::class)->forDisplay($user);
+        $user->makeHidden(['id', 'banned', 'access_plan_id', 'access_group_id', 'access_expires_at']);
         $user = HookManager::filter('user.subscribe.response', $user);
         return $this->success($user);
     }

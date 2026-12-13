@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $surplus_credit
  * @property int|null $surplus_amount
  * @property int $type
+ * @property array|null $addon Entitlement snapshot for independent products
  * @property int $status
  * @property array|null $surplus_order_ids
  * @property int|null $coupon_id
@@ -50,6 +52,7 @@ class Order extends Model
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'surplus_order_ids' => 'array',
+        'addon' => 'array',
         'handling_amount' => 'integer'
     ];
 
@@ -71,12 +74,24 @@ class Order extends Model
     const TYPE_RENEWAL = 2; // 续费
     const TYPE_UPGRADE = 3; // 升级
     const TYPE_RESET_TRAFFIC = 4; //流量重置包
+    const TYPE_TRAFFIC_PACK = 5;
+    const TYPE_GROUP_ACCESS = 6;
     public static $typeMap = [
         self::TYPE_NEW_PURCHASE => '新购',
         self::TYPE_RENEWAL => '续费',
         self::TYPE_UPGRADE => '升级',
         self::TYPE_RESET_TRAFFIC => '流量重置',
+        self::TYPE_TRAFFIC_PACK => '流量包',
+        self::TYPE_GROUP_ACCESS => '权限计划',
     ];
+
+    public function scopeSubscriptionCredit(Builder $query, User $user): Builder
+    {
+        return $query->where('user_id', $user->id)
+            ->where('status', self::STATUS_COMPLETED)
+            ->whereNull('addon')
+            ->where('id', '>', $user->billing_conversion['through_order_id'] ?? 0);
+    }
 
     /**
      * 获取与订单关联的支付方式

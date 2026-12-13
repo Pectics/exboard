@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use InvalidArgumentException;
@@ -15,7 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $id
  * @property string $name 套餐名称
  * @property int|null $group_id 权限组ID
- * @property int $transfer_enable 流量(KB)
+ * @property string $product_type
+ * @property int|null $transfer_enable 流量 (GiB)
+ * @property int|null $traffic_validity_days
  * @property int|null $speed_limit 速度限制Mbps
  * @property bool $show 是否显示
  * @property bool $renew 是否允许续费
@@ -39,6 +42,13 @@ class Plan extends Model
 
     protected $table = 'v2_plan';
     protected $dateFormat = 'U';
+    protected $attributes = ['product_type' => self::TYPE_SUBSCRIPTION];
+
+    public const TYPE_SUBSCRIPTION = 'subscription';
+    public const TYPE_TRAFFIC = 'traffic';
+    public const TYPE_GROUP = 'group';
+    public const TYPES = [self::TYPE_SUBSCRIPTION, self::TYPE_TRAFFIC, self::TYPE_GROUP];
+    public const GIB = 1073741824;
 
     // 定义流量重置方式
     public const RESET_TRAFFIC_FOLLOW_SYSTEM = null;    // 跟随系统设置
@@ -74,6 +84,8 @@ class Plan extends Model
     ];
 
     protected $fillable = [
+        'product_type',
+        'traffic_validity_days',
         'group_id',
         'transfer_enable',
         'name',
@@ -96,10 +108,36 @@ class Plan extends Model
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'group_id' => 'integer',
+        'traffic_validity_days' => 'integer',
         'prices' => 'array',
         'tags' => 'array',
         'reset_traffic_method' => 'integer',
     ];
+
+    public function isAddon(): bool
+    {
+        return $this->product_type !== self::TYPE_SUBSCRIPTION;
+    }
+
+    /** Old clients only understand bundles. They must explicitly opt into the new catalog. */
+    public function scopeCatalog(Builder $query, string $type): Builder
+    {
+        return match ($type) {
+            'all' => $query,
+            'addons' => $query->whereIn('product_type', [self::TYPE_TRAFFIC, self::TYPE_GROUP]),
+            default => $query->where('product_type', $type),
+        };
+    }
+
+    public function supportsPeriod(string $period): bool
+    {
+        return match ($this->product_type) {
+            self::TYPE_TRAFFIC => $period === self::PERIOD_ONETIME,
+            self::TYPE_GROUP => (self::getAvailablePeriods()[$period]['value'] ?? 0) > 0,
+            self::TYPE_SUBSCRIPTION => self::isValidPeriod($period),
+            default => false,
+        };
+    }
 
     /**
      * 获取所有可用的流量重置方式

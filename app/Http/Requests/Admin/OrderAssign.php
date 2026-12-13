@@ -3,7 +3,9 @@
 namespace App\Http\Requests\Admin;
 
 use App\Http\Requests\Concerns\NormalizesEmail;
+use App\Models\Plan;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class OrderAssign extends FormRequest
 {
@@ -16,10 +18,11 @@ class OrderAssign extends FormRequest
     public function rules()
     {
         return [
-            'plan_id' => 'required',
+            'plan_id' => 'required|integer',
+            'replace_access' => 'sometimes|boolean',
             'email' => 'required|email:strict|max:64',
-            'total_amount' => 'required',
-            'period' => 'required|in:month_price,quarter_price,half_year_price,year_price,two_year_price,three_year_price,onetime_price,reset_price'
+            'total_amount' => 'required|integer|min:0|max:2147483647',
+            'period' => ['required', 'string', Rule::in([...array_keys(Plan::LEGACY_PERIOD_MAPPING), ...Plan::LEGACY_PERIOD_MAPPING])],
         ];
     }
 

@@ -116,7 +116,7 @@ class TelegramController extends Controller
             return;
         }
 
-        if (!$this->userService->isAvailable($user)) {
+        if (!$this->userService->canAccessSubscriberContent($user)) {
             $this->telegramService->declineChatJoinRequest($chatId, $userId);
             return;
         }

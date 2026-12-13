@@ -22,15 +22,15 @@ class PlanService
      *
      * @return Collection
      */
-    public function getAvailablePlans(): Collection
+    public function getAvailablePlans(string $type = Plan::TYPE_SUBSCRIPTION): Collection
     {
-        return Plan::where('show', true)
+        return Plan::catalog($type)->where('show', true)
             ->where('sell', true)
             ->orderBy('sort')
             ->get()
             ->filter(function ($plan) {
                 return $this->hasCapacity($plan);
-            });
+            })->values();
     }
 
     /**
@@ -57,6 +57,10 @@ class PlanService
      */
     public function isPlanAvailableForUser(Plan $plan, User $user): bool
     {
+        if ($plan->isAddon()) {
+            return $plan->show && $plan->sell
+                && ($user->access_plan_id !== $plan->id || !$user->hasGroupAccess(now()->timestamp) || $plan->renew);
+        }
         // 如果是续费
         if ($user->plan_id === $plan->id) {
             return $plan->renew;
@@ -76,8 +80,15 @@ class PlanService
         $periodKey = self::getPeriodKey($period);
         $price = $this->plan->prices[$periodKey] ?? null;
 
-        if ($price === null) {
+        if ($price === null || !$this->plan->supportsPeriod($periodKey)) {
             throw new ApiException(__('This payment period cannot be purchased, please choose another period'));
+        }
+
+        if ($this->plan->isAddon()) {
+            if ($price <= 0 || !$this->isPlanAvailableForUser($this->plan, $user)) {
+                throw new ApiException(__('This subscription has been sold out, please choose another subscription'));
+            }
+            return;
         }
 
         if ($periodKey === Plan::PERIOD_RESET_TRAFFIC) {
@@ -142,7 +153,7 @@ class PlanService
 
     protected function validateResetTrafficPurchase(User $user): void
     {
-        if (!app(UserService::class)->isAvailable($user) || $this->plan->id !== $user->plan_id) {
+        if (!$user->isActive() || !$user->transfer_enable || $this->plan->id !== $user->plan_id) {
             throw new ApiException(__('Subscription has expired or no active subscription, unable to purchase Data Reset Package'));
         }
     }
@@ -157,14 +168,14 @@ class PlanService
             throw new ApiException(__('This subscription cannot be renewed, please change to another subscription'));
         }
 
-        if (!$this->plan->show && $this->plan->renew && !app(UserService::class)->isAvailable($user)) {
+        if (!$this->plan->show && $this->plan->renew && !$user->isActive()) {
             throw new ApiException(__('This subscription has expired, please change to another subscription'));
         }
     }
 
     public function hasCapacity(Plan $plan): bool
     {
-        if ($plan->capacity_limit === null) {
+        if ($plan->isAddon() || $plan->capacity_limit === null) {
             return true;
         }
 

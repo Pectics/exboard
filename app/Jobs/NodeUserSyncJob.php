@@ -20,7 +20,7 @@ class NodeUserSyncJob implements ShouldQueue
     public function __construct(
         private readonly int $userId,
         private readonly string $action,
-        private readonly ?int $oldGroupId = null
+        private readonly int|array|null $oldGroupId = null
     ) {
         $this->onQueue('node_sync');
     }
@@ -29,17 +29,14 @@ class NodeUserSyncJob implements ShouldQueue
     {
         $user = User::find($this->userId);
 
-        if ($this->action === 'updated' || $this->action === 'created') {
-            if ($this->oldGroupId) {
-                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
+        $current = $user?->effectiveGroupId();
+        foreach (array_unique(array_filter((array) $this->oldGroupId)) as $groupId) {
+            if ((int) $groupId !== $current) {
+                NodeSyncService::notifyUserRemovedFromGroup($this->userId, (int) $groupId);
             }
-            if ($user) {
-                NodeSyncService::notifyUserChanged($user);
-            }
-        } elseif ($this->action === 'deleted') {
-            if ($this->oldGroupId) {
-                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
-            }
+        }
+        if ($user && $this->action !== 'deleted') {
+            NodeSyncService::notifyUserChanged($user);
         }
     }
 }

@@ -54,7 +54,7 @@ class ServerService
      */
     public static function getAvailableServers(User $user): array
     {
-        $servers = Server::whereJsonContains('group_ids', (string) $user->group_id)
+        $servers = Server::forAccessGroup($user->effectiveGroupId())
             ->where('show', true)
             ->where(function ($query) {
                 $query->whereNull('transfer_enable')
@@ -84,7 +84,7 @@ class ServerService
 
     /**
      * 根据权限组获取可用的用户列表
-     * @param array $groupIds
+     * @param Server $node
      * @return Collection
      */
     public static function getAvailableUsers(Server $node)
@@ -93,20 +93,8 @@ class ServerService
         if (empty($groupIds)) {
             return collect();
         }
-        $users = User::toBase()
-            ->whereIn('group_id', $groupIds)
-            ->whereRaw('u + d < transfer_enable')
-            ->where(function ($query) {
-                $query->where('expired_at', '>=', time())
-                    ->orWhere('expired_at', NULL);
-            })
-            ->where('banned', 0)
-            ->select([
-                'id',
-                'uuid',
-                'speed_limit',
-                'device_limit'
-            ])
+        $users = app(AccessService::class)->availableUsers($groupIds)->toBase()
+            ->select(['id', 'uuid', 'speed_limit', 'device_limit'])
             ->get();
         return HookManager::filter('server.users.get', $users, $node);
     }

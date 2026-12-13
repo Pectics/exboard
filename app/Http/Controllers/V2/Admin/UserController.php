@@ -8,8 +8,10 @@ use App\Http\Requests\Admin\UserSendMail;
 use App\Http\Requests\Admin\UserUpdate;
 use App\Jobs\SendEmailJob;
 use App\Models\Plan;
+use App\Models\ServerGroup;
 use App\Models\User;
 use App\Services\AuthService;
+use App\Services\BillingSummary;
 use App\Services\NodeSyncService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
@@ -197,7 +199,7 @@ class UserController extends Controller
         $current = $request->input('current', 1);
         $pageSize = $request->input('pageSize', 10);
 
-        $userModel = User::query()
+        $userModel = User::withBilling()
             ->with(['plan:id,name', 'invite_user:id,email', 'group:id,name'])
             ->select((new User())->getTable() . '.*')
             ->selectRaw('(u + d) as total_used');
@@ -209,7 +211,19 @@ class UserController extends Controller
         $users = $userModel->orderBy('id', 'desc')
             ->paginate($pageSize, ['*'], 'page', $current);
 
-        $users->getCollection()->transform(function ($user): array {
+        $groupNames = ServerGroup::pluck('name', 'id');
+        $billing = app(BillingSummary::class);
+        $users->getCollection()->transform(function (User $user) use ($groupNames, $billing): array {
+            if ($user->access_group_id || $user->trafficPacks->isNotEmpty()) {
+                $summary = $billing->forUser($user);
+                $user->billing = [
+                    'group_name' => $groupNames->get($summary['effective_group_id']),
+                    'total_used' => $summary['u'] + $summary['d'],
+                    'transfer_enable' => $summary['transfer_enable'],
+                    'remaining' => $summary['remaining'],
+                ];
+            }
+            $user->unsetRelation('trafficPacks')->unsetRelation('accessPlan');
             return self::transformUserData($user);
         });
 
@@ -345,10 +359,11 @@ class UserController extends Controller
         }
 
         // 优化查询：使用with预加载plan关系，避免N+1问题
-        $query = User::query()
+        $query = User::withBilling()
             ->with('plan:id,name')
             ->orderBy('id', 'asc')
             ->select([
+                'id', 'group_id', 'access_group_id', 'access_plan_id', 'access_expires_at',
                 'email',
                 'balance',
                 'commission_balance',
@@ -391,12 +406,13 @@ class UserController extends Controller
             $query->chunk(500, function ($users) use ($output) {
                 foreach ($users as $user) {
                     try {
+                        $traffic = app(BillingSummary::class)->forUser($user);
                         $row = [
                             $user->email,
                             number_format($user->balance / 100, 2),
                             number_format($user->commission_balance / 100, 2),
-                            Helper::trafficConvert($user->transfer_enable),
-                            Helper::trafficConvert($user->transfer_enable - ($user->u + $user->d)),
+                            Helper::trafficConvert($traffic['transfer_enable']),
+                            Helper::trafficConvert($traffic['remaining']),
                             $user->expired_at ? date('Y-m-d H:i:s', $user->expired_at) : '长期有效',
                             $user->plan ? $user->plan->name : '无订阅',
                             Helper::getSubscribeUrl($user->token)
@@ -624,7 +640,7 @@ class UserController extends Controller
         $sortType = in_array($request->input('sort_type'), ['ASC', 'DESC']) ? $request->input('sort_type') : 'DESC';
         $sort = $request->input('sort') ? $request->input('sort') : 'created_at';
 
-        $builder = User::query()
+        $builder = User::withBilling()
             ->with('plan:id,name')
             ->orderBy('id', 'desc');
 
@@ -645,6 +661,7 @@ class UserController extends Controller
 
         $builder->chunk($chunkSize, function ($users) use ($subject, $content, $appName, $appUrl) {
             foreach ($users as $user) {
+                $traffic = app(BillingSummary::class)->forUser($user);
                 $vars = [
                     'app.name' => $appName,
                     'app.url' => $appUrl,
@@ -654,9 +671,9 @@ class UserController extends Controller
                     'user.uuid' => $user->uuid,
                     'user.plan_name' => $user->plan?->name ?? '',
                     'user.expired_at' => $user->expired_at ? date('Y-m-d H:i:s', $user->expired_at) : '',
-                    'user.transfer_enable' => (int) ($user->transfer_enable ?? 0),
-                    'user.transfer_used' => (int) (($user->u ?? 0) + ($user->d ?? 0)),
-                    'user.transfer_left' => (int) (($user->transfer_enable ?? 0) - (($user->u ?? 0) + ($user->d ?? 0))),
+                    'user.transfer_enable' => $traffic['transfer_enable'],
+                    'user.transfer_used' => $traffic['u'] + $traffic['d'],
+                    'user.transfer_left' => $traffic['remaining'],
                 ];
 
                 $templateValue = [
@@ -739,6 +756,7 @@ class UserController extends Controller
         try {
             DB::beginTransaction();
             $user->orders()->delete();
+            $user->trafficPacks()->delete();
             $user->codes()->delete();
             $user->stat()->delete();
             $user->tickets()->delete();

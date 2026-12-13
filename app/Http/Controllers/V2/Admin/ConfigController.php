@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
 use App\Services\MailService;
+use App\Services\NodeSyncService;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
 use App\Utils\Dict;
@@ -119,6 +120,7 @@ class ConfigController extends Controller
                 'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
             ],
             'subscribe' => [
+                'default_group_id' => admin_setting('default_group_id'),
                 'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),
                 'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
                 'surplus_enable' => (bool) admin_setting('surplus_enable', 1),
@@ -222,6 +224,14 @@ class ConfigController extends Controller
         ];
 
         foreach ($data as $k => $v) {
+            if ($k === 'default_group_id') {
+                $old = admin_setting('default_group_id');
+                admin_setting([$k => $v]);
+                foreach (array_unique(array_filter([$old, $v])) as $groupId) {
+                    NodeSyncService::notifyUsersUpdatedByGroup((int) $groupId);
+                }
+                continue;
+            }
             if (isset($templateKeys[$k])) {
                 SubscribeTemplate::setContent($templateKeys[$k], $v);
                 continue;

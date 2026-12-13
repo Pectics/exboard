@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ApiException;
 use App\Jobs\StatServerJob;
 use App\Jobs\StatUserJob;
 use App\Jobs\TrafficFetchJob;
@@ -23,6 +24,10 @@ class UserService
      */
     public function getResetDay(User $user): ?int
     {
+        if (isset($user->billing['subscription'])) {
+            $nextReset = $user->billing['subscription']['next_reset_at'];
+            return $nextReset ? max(0, (int) ceil(($nextReset - now()->timestamp) / 86400)) : null;
+        }
         // Use TrafficResetService to calculate the next reset time
         $trafficResetService = app(TrafficResetService::class);
         $nextResetTime = $trafficResetService->calculateNextResetTime($user);
@@ -45,23 +50,21 @@ class UserService
         return (int) $daysDifference;
     }
 
-    public function isAvailable(User $user)
+    public function isAvailable(User $user): bool
     {
-        if (!$user->banned && $user->transfer_enable && ($user->expired_at > time() || $user->expired_at === NULL)) {
-            return true;
-        }
-        return false;
+        return $user->isAvailable();
+    }
+
+    /** Keep subscriber-only help and Telegram access when the current bundle is exhausted. */
+    public function canAccessSubscriberContent(User $user): bool
+    {
+        return (!$user->banned && $user->transfer_enable > 0 && $user->subscriptionInDate(now()->timestamp))
+            || $user->isAvailable();
     }
 
     public function getAvailableUsers()
     {
-        return User::whereRaw('u + d < transfer_enable')
-            ->where(function ($query) {
-                $query->where('expired_at', '>=', time())
-                    ->orWhere('expired_at', NULL);
-            })
-            ->where('banned', 0)
-            ->get();
+        return app(AccessService::class)->availableUsers()->get();
     }
 
     public function getUnAvailbaleUsers()
@@ -74,6 +77,7 @@ class UserService
                 $query->where('plan_id', NULL)
                     ->orWhere('transfer_enable', 0);
             })
+            ->doesntHave('usableTrafficPacks')
             ->get();
     }
 
@@ -141,6 +145,7 @@ class UserService
 
         // 重新获取用户数据（可能已被重置）
         $user->refresh();
+        $user = app(BillingSummary::class)->forDisplay($user);
 
         return [
             'upload' => $user->u ?? 0,
@@ -212,7 +217,7 @@ class UserService
      */
     private function setPlanForUser(User $user, int $planId, ?int $expiredAt = null): void
     {
-        $plan = Plan::find($planId);
+        $plan = Plan::catalog(Plan::TYPE_SUBSCRIPTION)->find($planId);
         if (!$plan)
             return;
 
@@ -236,6 +241,9 @@ class UserService
      */
     public function assignPlan(User $user, Plan $plan, int $validityDays): User
     {
+        if ($plan->isAddon()) {
+            throw new ApiException('独立商品不能用作套餐');
+        }
         $user->plan_id = $plan->id;
         $user->group_id = $plan->group_id;
         $user->transfer_enable = $plan->transfer_enable * 1073741824;
@@ -273,7 +281,7 @@ class UserService
         if (!(int) admin_setting('try_out_plan_id', 0))
             return;
 
-        $plan = Plan::find(admin_setting('try_out_plan_id'));
+        $plan = Plan::catalog(Plan::TYPE_SUBSCRIPTION)->find(admin_setting('try_out_plan_id'));
         if (!$plan)
             return;
 

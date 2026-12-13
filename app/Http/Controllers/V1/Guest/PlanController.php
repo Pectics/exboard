@@ -19,7 +19,8 @@ class PlanController extends Controller
     }
     public function fetch(Request $request)
     {
-        $plan = $this->planService->getAvailablePlans();
+        $request->validate(['product_type' => 'sometimes|in:subscription,traffic,group,addons']);
+        $plan = $this->planService->getAvailablePlans($request->input('product_type', Plan::TYPE_SUBSCRIPTION));
         return $this->success(PlanResource::collection($plan));
     }
 }

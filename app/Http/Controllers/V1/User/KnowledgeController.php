@@ -86,7 +86,7 @@ class KnowledgeController extends Controller
             return $knowledge;
         }
 
-        if (!$this->userService->isAvailable($user)) {
+        if (!$this->userService->canAccessSubscriberContent($user)) {
             $this->formatAccessData($knowledge['body']);
         }
         $subscribeUrl = Helper::getSubscribeUrl($user['token']);

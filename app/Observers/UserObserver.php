@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Jobs\NodeUserSyncJob;
 use App\Models\User;
+use App\Services\AccessService;
 use App\Services\TrafficResetService;
 
 class UserObserver
@@ -15,20 +16,34 @@ class UserObserver
   ) {
   }
 
+  public function updating(User $user): void
+  {
+    if ($user->isDirty(['access_group_id', 'access_expires_at'])
+      || ($user->isDirty('expired_at') && array_key_exists('billing_sync_at', $user->getAttributes())
+        && ($user->access_group_id || $user->trafficPacks()->exists()))) {
+      app(AccessService::class)->scheduleSync($user);
+    }
+  }
+
   public function updated(User $user): void
   {
     // With $afterCommit = true, isDirty() is always false after commit.
     // Use wasChanged() to detect what was actually modified.
-    $syncFields = ['group_id', 'uuid', 'speed_limit', 'device_limit', 'banned', 'expired_at', 'transfer_enable', 'u', 'd', 'plan_id'];
+    $syncFields = ['group_id', 'uuid', 'speed_limit', 'device_limit', 'banned', 'expired_at', 'transfer_enable', 'u', 'd', 'plan_id', 'access_group_id', 'access_expires_at'];
     $needsSync = $user->wasChanged($syncFields);
-    $oldGroupId = $user->wasChanged('group_id') ? $user->getOriginal('group_id') : null;
+    $oldGroups = [];
+    if ($user->wasChanged(['group_id', 'expired_at', 'access_group_id', 'access_expires_at'])) {
+      // getOriginal() already contains the new values after the transaction has committed.
+      $old = $user->getPrevious() + $user->getAttributes();
+      $oldGroups = [$old['access_group_id'] ?? null, $old['group_id'] ?? null, admin_setting('default_group_id')];
+    }
 
     if ($user->wasChanged(['plan_id', 'expired_at'])) {
       $this->recalculateNextResetAt($user);
     }
 
     if ($needsSync) {
-      NodeUserSyncJob::dispatch($user->id, 'updated', $oldGroupId);
+      NodeUserSyncJob::dispatch($user->id, 'updated', $oldGroups);
     }
   }
 
@@ -40,9 +55,9 @@ class UserObserver
 
   public function deleted(User $user): void
   {
-    if ($user->group_id) {
-      NodeUserSyncJob::dispatch($user->id, 'deleted', $user->group_id);
-    }
+    NodeUserSyncJob::dispatch($user->id, 'deleted', [
+      $user->access_group_id, $user->group_id, admin_setting('default_group_id'),
+    ]);
   }
 
   /**

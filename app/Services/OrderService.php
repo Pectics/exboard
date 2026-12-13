@@ -63,6 +63,7 @@ class OrderService
         Plan $plan,
         string $period,
         ?string $couponCode = null,
+        bool $replaceAccess = false,
     ): Order {
         $userService = app(UserService::class);
         $planService = new PlanService($plan);
@@ -70,7 +71,7 @@ class OrderService
         $planService->validatePurchase($user, $period);
         HookManager::call('order.create.before', [$user, $plan, $period, $couponCode]);
 
-        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService) {
+        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService, $replaceAccess) {
             $user = User::lockForUpdate()->find($user->id);
             if (!$user) {
                 throw new ApiException(__('The user does not exist'));
@@ -81,13 +82,17 @@ class OrderService
             }
 
             $newPeriod = PlanService::getPeriodKey($period);
+            if ($plan->isAddon()) {
+                $plan = Plan::lockForUpdate()->findOrFail($plan->id);
+                (new PlanService($plan))->validatePurchase($user, $period);
+            }
 
             $order = new Order([
                 'user_id' => $user->id,
                 'plan_id' => $plan->id,
                 'period' => $newPeriod,
                 'trade_no' => Helper::generateOrderNo(),
-                'total_amount' => (int) (optional($plan->prices)[$newPeriod] * 100),
+                'total_amount' => (int) round($plan->prices[$newPeriod] * 100),
             ]);
 
             $orderService = new self($order);
@@ -97,7 +102,11 @@ class OrderService
             }
 
             $orderService->setVipDiscount($user);
-            $orderService->setOrderType($user);
+            if ($plan->isAddon()) {
+                $orderService->prepareAddon($plan, $user, $replaceAccess);
+            } else {
+                $orderService->setOrderType($user);
+            }
 
             if ($user->balance && $order->total_amount > 0) {
                 $orderService->handleUserBalance($user, $userService);
@@ -134,23 +143,11 @@ class OrderService
 
             $this->user = User::lockForUpdate()->find($order->user_id);
 
-            if ($order->surplus_credit) {
-                $this->user->balance += $order->surplus_credit;
+            if ($order->addon !== null || $plan->isAddon()) {
+                $this->openAddon($order, $plan);
+            } else {
+                $this->openSubscription($order, $plan);
             }
-
-            if ($order->surplus_order_ids) {
-                Order::whereIn('id', $order->surplus_order_ids)
-                    ->update(['status' => Order::STATUS_DISCOUNTED]);
-            }
-
-            match ((string) $order->period) {
-                Plan::PERIOD_ONETIME => $this->buyByOneTime($plan),
-                Plan::PERIOD_RESET_TRAFFIC => app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER),
-                default => $this->buyByPeriod($order, $plan),
-            };
-
-            $this->setSpeedLimit($plan->speed_limit);
-            $this->setDeviceLimit($plan->device_limit);
 
             if (!$this->user->save()) {
                 throw new \RuntimeException('用户信息保存失败');
@@ -171,7 +168,7 @@ class OrderService
         $order = $openedOrder;
         $this->order = $order;
 
-        $eventId = match ((int) $order->type) {
+        $eventId = $order->addon !== null ? 0 : match ((int) $order->type) {
             Order::TYPE_NEW_PURCHASE => admin_setting('new_order_event_id', 0),
             Order::TYPE_RENEWAL => admin_setting('renew_order_event_id', 0),
             Order::TYPE_UPGRADE => admin_setting('change_order_event_id', 0),
@@ -185,6 +182,72 @@ class OrderService
         HookManager::call('order.open.after', $order);
     }
 
+    private function openSubscription(Order $order, Plan $plan): void
+    {
+        if ($order->surplus_credit) {
+            $this->user->balance += $order->surplus_credit;
+        }
+        if ($order->surplus_order_ids) {
+            Order::whereIn('id', $order->surplus_order_ids)->whereNull('addon')
+                ->update(['status' => Order::STATUS_DISCOUNTED]);
+        }
+        match ((string) $order->period) {
+            Plan::PERIOD_ONETIME => $this->buyByOneTime($plan),
+            Plan::PERIOD_RESET_TRAFFIC => app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER),
+            default => $this->buyByPeriod($order, $plan),
+        };
+        $this->setSpeedLimit($plan->speed_limit);
+        $this->setDeviceLimit($plan->device_limit);
+    }
+
+    /** Snapshot the exact entitlement before checkout, also for manually assigned orders. */
+    public function prepareAddon(Plan $plan, User $user, bool $replaceAccess): void
+    {
+        $period = $this->order->period;
+        if (!$plan->isAddon() || !$plan->supportsPeriod($period) || ($plan->prices[$period] ?? 0) <= 0) {
+            throw new ApiException(__('Wrong plan period'));
+        }
+        $snapshot = ['product_type' => $plan->product_type, 'name' => $plan->name];
+        if ($plan->product_type === Plan::TYPE_TRAFFIC) {
+            $this->order->type = Order::TYPE_TRAFFIC_PACK;
+            $snapshot['bytes'] = $plan->transfer_enable * Plan::GIB;
+            $snapshot['validity_days'] = $plan->traffic_validity_days;
+        } else {
+            if ($user->hasGroupAccess(now()->timestamp) && !$replaceAccess
+                && ($user->access_plan_id !== $plan->id || $user->access_group_id !== $plan->group_id
+                    || $user->access_expires_at === null)) {
+                throw new ApiException('更换权限计划将立即替换当前权限，剩余时间不折抵，请先确认。');
+            }
+            $this->order->type = Order::TYPE_GROUP_ACCESS;
+            $snapshot['group_id'] = $plan->group_id;
+            $snapshot['months'] = self::STR_TO_TIME[$period];
+        }
+        $this->order->addon = $snapshot;
+    }
+
+    private function openAddon(Order $order, Plan $plan): void
+    {
+        $addon = $order->addon;
+        if (($addon['product_type'] ?? null) !== $plan->product_type || !$plan->isAddon()) {
+            throw new \RuntimeException('缺少独立商品的订单快照');
+        }
+        $now = now();
+        if ($addon['product_type'] === Plan::TYPE_TRAFFIC) {
+            $days = $addon['validity_days'];
+            app(TrafficPoolService::class)->credit(
+                $this->user, $addon['name'], $addon['bytes'],
+                $days === null ? null : $now->addDays($days)->timestamp, $order->id
+            );
+            return;
+        }
+
+        $user = $this->user;
+        $renew = $user->access_plan_id === $order->plan_id && $user->access_group_id === $addon['group_id']
+            && $user->access_expires_at > $now->timestamp;
+        $start = $renew ? $now->setTimestamp($user->access_expires_at) : $now;
+        $end = $start->addMonthsNoOverflow($addon['months'])->timestamp;
+        app(AccessService::class)->setAccess($user, $addon['group_id'], $end, $order->plan_id);
+    }
 
     public function setOrderType(User $user)
     {
@@ -213,10 +276,11 @@ class OrderService
     public function setVipDiscount(User $user)
     {
         $order = $this->order;
-        if ($user->discount) {
-            $order->discount_amount = $order->discount_amount + ($order->total_amount * ($user->discount / 100));
+        if ($user->discount || $order->discount_amount !== null) {
+            $discount = ($order->discount_amount ?? 0) + $order->total_amount * ($user->discount ?? 0) / 100;
+            $order->discount_amount = min($order->total_amount, max(0, (int) round($discount)));
+            $order->total_amount -= $order->discount_amount;
         }
-        $order->total_amount = $order->total_amount - $order->discount_amount;
     }
 
     public function setInvite(User $user): void
@@ -261,9 +325,8 @@ class OrderService
     private function getSurplusValue(User $user, Order $order)
     {
         if ($user->expired_at === NULL) {
-            $lastOneTimeOrder = Order::where('user_id', $user->id)
+            $lastOneTimeOrder = Order::subscriptionCredit($user)
                 ->where('period', Plan::PERIOD_ONETIME)
-                ->where('status', Order::STATUS_COMPLETED)
                 ->orderBy('id', 'DESC')
                 ->first();
             if (!$lastOneTimeOrder)
@@ -278,16 +341,13 @@ class OrderService
             $notUsedTraffic = $nowUserTraffic - Helper::transferToGB($user->u + $user->d);
             $result = $trafficUnitPrice * $notUsedTraffic;
             $order->surplus_amount = (int) ($result > 0 ? $result : 0);
-            $order->surplus_order_ids = Order::where('user_id', $user->id)
+            $order->surplus_order_ids = Order::subscriptionCredit($user)
                 ->where('period', '!=', Plan::PERIOD_RESET_TRAFFIC)
-                ->where('status', Order::STATUS_COMPLETED)
                 ->pluck('id')
                 ->all();
         } else {
-            $orders = Order::query()
-                ->where('user_id', $user->id)
+            $orders = Order::subscriptionCredit($user)
                 ->whereNotIn('period', [Plan::PERIOD_RESET_TRAFFIC, Plan::PERIOD_ONETIME])
-                ->where('status', Order::STATUS_COMPLETED)
                 ->get();
 
             if ($orders->isEmpty()) {

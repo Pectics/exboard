@@ -23,7 +23,7 @@ class UserUpdate extends FormRequest
             'transfer_enable' => 'numeric',
             'expired_at' => 'nullable|integer',
             'banned' => 'bool',
-            'plan_id' => 'nullable|integer',
+            'plan_id' => 'nullable|integer|exists:v2_plan,id,product_type,subscription',
             'commission_rate' => 'nullable|integer|min:0|max:100',
             'discount' => 'nullable|integer|min:0|max:100',
             'is_admin' => 'boolean',

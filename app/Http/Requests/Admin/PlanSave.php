@@ -6,6 +6,7 @@ use App\Models\Plan;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Validation\Rule;
 
 class PlanSave extends FormRequest
 {
@@ -22,18 +23,26 @@ class PlanSave extends FormRequest
      */
     public function rules(): array
     {
+        $type = $this->input('product_type', Plan::TYPE_SUBSCRIPTION);
+        $subscription = $type === Plan::TYPE_SUBSCRIPTION;
+        $traffic = $type === Plan::TYPE_TRAFFIC;
+        $group = $type === Plan::TYPE_GROUP;
         return [
             'id' => 'nullable|integer',
+            'product_type' => ['sometimes', 'string', Rule::in(Plan::TYPES)],
             'name' => 'required|string|max:255',
             'content' => 'nullable|string',
-            'reset_traffic_method' => 'integer|nullable',
-            'transfer_enable' => 'integer|required|min:1',
-            'prices' => 'nullable|array',
-            'prices.*' => 'nullable|numeric|min:0',
-            'group_id' => 'integer|nullable',
-            'speed_limit' => 'integer|nullable|min:0',
-            'device_limit' => 'integer|nullable|min:0',
-            'capacity_limit' => 'integer|nullable|min:0',
+            'reset_traffic_method' => $subscription ? 'integer|nullable' : 'prohibited',
+            'transfer_enable' => $group ? 'prohibited' : 'integer|required|min:1|max:8589934591',
+            'traffic_validity_days' => $traffic ? 'nullable|integer|min:1|max:36500' : 'prohibited',
+            'prices' => $subscription ? 'nullable|array' : 'required|array|min:1',
+            'prices.*' => $subscription ? 'nullable|numeric|min:0' : 'required|numeric|decimal:0,2|min:0.01|max:21474836.47',
+            'group_id' => $group ? 'required|integer|exists:v2_server_group,id' : ($traffic ? 'prohibited' : 'integer|nullable'),
+            'speed_limit' => $subscription ? 'integer|nullable|min:0' : 'prohibited',
+            'device_limit' => $subscription ? 'integer|nullable|min:0' : 'prohibited',
+            'capacity_limit' => $subscription ? 'integer|nullable|min:0' : 'prohibited',
+            'force_update' => $subscription ? 'sometimes|boolean' : 'prohibited',
+            'renew' => $group ? 'sometimes|boolean' : 'exclude',
             'tags' => 'array|nullable',
         ];
     }
@@ -55,16 +64,15 @@ class PlanSave extends FormRequest
     {
         $prices = $this->input('prices', []);
         
-        if (empty($prices)) {
+        if (!is_array($prices) || $validator->errors()->isNotEmpty()) {
             return;
         }
 
-        // 获取所有有效的周期
-        $validPeriods = array_keys(Plan::getAvailablePeriods());
+        $plan = new Plan(['product_type' => $this->input('product_type', Plan::TYPE_SUBSCRIPTION)]);
         
         foreach ($prices as $period => $price) {
             // 验证周期是否有效
-            if (!in_array($period, $validPeriods)) {
+            if (!$plan->supportsPeriod((string) $period)) {
                 $validator->errors()->add(
                     "prices.{$period}", 
                     "不支持的订阅周期: {$period}"
@@ -98,7 +106,7 @@ class PlanSave extends FormRequest
     protected function passedValidation(): void
     {
         // 清理和格式化价格数据
-        $prices = $this->input('prices', []);
+        $prices = $this->input('prices') ?? [];
         $cleanedPrices = [];
 
         foreach ($prices as $period => $price) {

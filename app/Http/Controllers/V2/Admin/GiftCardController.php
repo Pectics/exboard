@@ -13,6 +13,15 @@ use Illuminate\Support\Facades\DB;
 
 class GiftCardController extends Controller
 {
+    // Validate nested IDs separately so Laravel keeps the other, extensible reward keys.
+    private function validateSubscriptionRewards(Request $request): void
+    {
+        $request->validate([
+            'rewards.plan_id' => 'nullable|integer|exists:v2_plan,id,product_type,subscription',
+            'rewards.random_rewards.*.plan_id' => 'nullable|integer|exists:v2_plan,id,product_type,subscription',
+        ]);
+    }
+
     /**
      * 获取礼品卡模板列表
      */
@@ -73,6 +82,7 @@ class GiftCardController extends Controller
      */
     public function createTemplate(Request $request)
     {
+        $this->validateSubscriptionRewards($request);
         $request->validate([
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
@@ -134,6 +144,7 @@ class GiftCardController extends Controller
      */
     public function updateTemplate(Request $request)
     {
+        $this->validateSubscriptionRewards($request);
         $validatedData = $request->validate([
             'id' => 'required|integer|exists:v2_gift_card_template,id',
             'name' => 'sometimes|required|string|max:255',

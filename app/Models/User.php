@@ -9,6 +9,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * App\Models\User
@@ -23,7 +24,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $invite_user_id 邀请人
  * @property int|null $plan_id 订阅ID
  * @property int|null $group_id 权限组ID
- * @property int|null $transfer_enable 流量(KB)
+ * @property int|null $transfer_enable 套餐流量 (bytes)
+ * @property int|null $access_plan_id
+ * @property int|null $access_group_id
+ * @property int|null $access_expires_at
+ * @property int|null $billing_sync_at
+ * @property array|null $billing_conversion
+ * @property array|null $billing Read-only summary for clients and admins
+ * @property-read Plan|null $accessPlan
+ * @property-read \Illuminate\Database\Eloquent\Collection<int, TrafficPack> $trafficPacks
  * @property int|null $speed_limit 限速Mbps
  * @property int|null $u 上行流量
  * @property int|null $d 下行流量
@@ -77,8 +86,9 @@ class User extends Authenticatable
         'commission_rate' => 'float',
         'next_reset_at' => 'timestamp',
         'last_reset_at' => 'timestamp',
+        'billing_conversion' => 'array',
     ];
-    protected $hidden = ['password'];
+    protected $hidden = ['password', 'billing_conversion', 'billing_sync_at'];
 
     public const COMMISSION_TYPE_SYSTEM = 0;
     public const COMMISSION_TYPE_PERIOD = 1;
@@ -145,6 +155,56 @@ class User extends Authenticatable
         return $this->belongsTo(ServerGroup::class, 'group_id', 'id');
     }
 
+    /** @return BelongsTo<Plan, $this> */
+    public function accessPlan(): BelongsTo
+    {
+        return $this->belongsTo(Plan::class, 'access_plan_id');
+    }
+
+    /** @return HasMany<TrafficPack, $this> */
+    public function trafficPacks(): HasMany
+    {
+        return $this->hasMany(TrafficPack::class, 'user_id');
+    }
+
+    /** @return HasMany<TrafficPack, $this> */
+    public function usableTrafficPacks(): HasMany
+    {
+        return $this->trafficPacks()->usable(now()->timestamp);
+    }
+
+    public function scopeWithBilling(Builder $query): Builder
+    {
+        return $query->with([
+            'trafficPacks' => fn ($packs) => $packs->unexpired(now()->timestamp)->inConsumptionOrder(),
+            'accessPlan:id,name',
+        ]);
+    }
+
+    public function subscriptionInDate(int $at): bool
+    {
+        return $this->expired_at === null || $this->expired_at > $at;
+    }
+
+    public function hasGroupAccess(int $at): bool
+    {
+        return $this->access_group_id !== null
+            && ($this->access_expires_at === null || $this->access_expires_at > $at);
+    }
+
+    public function effectiveGroupId(?int $at = null): ?int
+    {
+        $at ??= now()->timestamp;
+        if ($this->hasGroupAccess($at)) {
+            return $this->access_group_id;
+        }
+        if ($this->group_id && $this->subscriptionInDate($at)) {
+            return $this->group_id;
+        }
+
+        return (int) admin_setting('default_group_id', 0) ?: null;
+    }
+
     // 获取用户邀请码列表
     public function codes(): HasMany
     {
@@ -185,17 +245,21 @@ class User extends Authenticatable
      */
     public function isActive(): bool
     {
-        return !$this->banned && 
-               ($this->expired_at === null || $this->expired_at > time()) &&
-               $this->plan_id !== null;
+        return !$this->banned && $this->subscriptionInDate(now()->timestamp) && $this->plan_id !== null;
     }
 
     /** 
      * 检查用户是否可用节点流量且充足
      */
     public function isAvailable(): bool
-    {     
-        return $this->isActive() && $this->getRemainingTraffic() > 0;   
+    {
+        $at = now()->timestamp;
+        if ($this->banned || !$this->effectiveGroupId($at)) {
+            return false;
+        }
+
+        return $this->getSubscriptionRemainingTraffic($at) > 0
+            || ($this->exists && $this->trafficPacks()->usable($at)->exists());
     }
 
     /**
@@ -205,7 +269,7 @@ class User extends Authenticatable
     {
         return $this->isActive() &&
                $this->next_reset_at !== null &&
-               $this->next_reset_at <= time();
+               $this->next_reset_at <= now()->timestamp;
     }
 
     /**
@@ -216,14 +280,27 @@ class User extends Authenticatable
         return ($this->u ?? 0) + ($this->d ?? 0);
     }
 
-    /**
-     * 获取剩余流量
-     */
+    public function getSubscriptionRemainingTraffic(?int $at = null): int
+    {
+        if (!$this->subscriptionInDate($at ?? now()->timestamp)) {
+            return 0;
+        }
+        return max(0, ($this->transfer_enable ?? 0) - $this->getTotalUsedTraffic());
+    }
+
+    /** Current balance across the subscription and independent traffic packs. */
     public function getRemainingTraffic(): int
     {
-        $used = $this->getTotalUsedTraffic();
-        $total = $this->transfer_enable ?? 0;
-        return max(0, $total - $used);
+        if (isset($this->billing['remaining'])) {
+            return $this->billing['remaining'];
+        }
+        $at = now()->timestamp;
+        $base = $this->getSubscriptionRemainingTraffic($at);
+        if (!$this->exists) {
+            return $base;
+        }
+        return $base + (int) $this->trafficPacks()->usable($at)
+            ->sum(DB::raw('bytes - u - d'));
     }
 
     /**

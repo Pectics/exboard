@@ -35,6 +35,18 @@ class TrafficResetService
   {
     try {
       return DB::transaction(function () use ($user, $triggerSource) {
+        // Automatic and manual resets may have been queued before a conversion or
+        // another reset. Orders and gift cards already hold the lock and have edits in memory.
+        if (!in_array($triggerSource, [TrafficResetLog::SOURCE_ORDER, TrafficResetLog::SOURCE_GIFT_CARD], true)) {
+          $user = User::lockForUpdate()->findOrFail($user->id);
+          if (!$this->canReset($user)) {
+            return false;
+          }
+          if (in_array($triggerSource, [TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON, TrafficResetLog::SOURCE_USER_ACCESS], true)
+              && !$user->shouldResetTraffic()) {
+            return false;
+          }
+        }
         $oldUpload = $user->u ?? 0;
         $oldDownload = $user->d ?? 0;
         $oldTotal = $oldUpload + $oldDownload;

@@ -5,7 +5,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no" />
   <title>{{$title}}</title>
-  <script type="module" crossorigin src="/theme/{{$theme}}/assets/umi.js"></script>
+  <link rel="stylesheet" href="/assets/billing/billing.css" />
+  <script type="module" crossorigin src="{{ \App\Http\Controllers\UserFrontendAssetController::ENTRY_URL }}"></script>
 </head>
 
 <body>

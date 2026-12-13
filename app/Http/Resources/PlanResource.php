@@ -21,6 +21,8 @@ class PlanResource extends JsonResource
     {
         return [
             'id' => $this->resource['id'],
+            'product_type' => $this->resource['product_type'],
+            'traffic_validity_days' => $this->resource['traffic_validity_days'],
             'group_id' => $this->resource['group_id'],
             'name' => $this->resource['name'],
             'tags' => $this->resource['tags'],
@@ -52,7 +54,7 @@ class PlanResource extends JsonResource
                 $price = $this->resource['prices'][$newPeriod] ?? null;
                 return [
                     $legacyPeriod => $price !== null
-                        ? (float) $price * self::PRICE_MULTIPLIER
+                        ? (int) round((float) $price * self::PRICE_MULTIPLIER)
                         : null
                 ];
             })

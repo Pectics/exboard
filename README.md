@@ -47,6 +47,7 @@ docker compose up -d
 
 ### Operations Guides
 
+- [流量池、权限计划与原套餐并用](./docs/zh-CN/operations/independent-billing.md) — independent data packs, group access and optional conversion
 - [TLS certificate pinning and AnyTLS fingerprints](./docs/en/operations/tls-certificate-pinning.md)
 
 ### Deployment Guides
